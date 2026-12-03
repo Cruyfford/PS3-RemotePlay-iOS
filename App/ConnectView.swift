@@ -7,6 +7,7 @@ struct ConnectView: View {
     @State private var showPlayer = false
     @State private var showImporter = false
     @State private var message = ""
+    @State private var fetching = false
 
     var body: some View {
         NavigationView {
@@ -18,7 +19,7 @@ struct ConnectView: View {
                         .disableAutocorrection(true)
                 }
                 Section(header: Text("Registration keys"),
-                        footer: Text("Create them on a computer with tools/ps3rp.py, then import ps3rp.json here.")) {
+                        footer: Text("On the PS3 open File Manager > Tools > Remote Play, register this phone, restart the PS3, then tap Get keys from PS3. (Or make ps3rp.json on a computer with tools/ps3rp.py.)")) {
                     TextField("Device ID (32 hex digits)", text: $settings.pspID)
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
@@ -30,6 +31,8 @@ struct ConnectView: View {
                         .disableAutocorrection(true)
                     TextField("Nickname", text: $settings.nickname)
                         .disableAutocorrection(true)
+                    Button(fetching ? "Getting keys…" : "Get keys from PS3 (File Manager)") { fetchKeys() }
+                        .disabled(fetching)
                     Button("Import ps3rp.json file") { showImporter = true }
                     Button("Paste ps3rp.json from clipboard") { pasteKeys() }
                 }
@@ -78,6 +81,35 @@ struct ConnectView: View {
         }
         message = ""
         showPlayer = true
+    }
+
+    /// File Manager (CRPK00001) on the PS3 serves the keys it registered at /api/rpkeys (phone link, port 8080).
+    private func fetchKeys() {
+        let host = settings.trimmedHost
+        guard !host.isEmpty, let url = URL(string: "http://\(host):8080/api/rpkeys") else {
+            message = "Enter the PS3 IP address first."
+            return
+        }
+        fetching = true
+        message = ""
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 6
+        URLSession.shared.dataTask(with: req) { data, response, error in
+            DispatchQueue.main.async {
+                fetching = false
+                let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if error != nil || code == 0 {
+                    message = "The PS3 did not answer. Open File Manager on the PS3 (phone link on)."
+                } else if code != 200 {
+                    message = "No keys on the PS3 yet: File Manager > Tools > Remote Play."
+                } else if settings.importJSON(text) {
+                    message = ""
+                } else {
+                    message = "The PS3 sent no usable keys."
+                }
+            }
+        }.resume()
     }
 
     private func pasteKeys() {

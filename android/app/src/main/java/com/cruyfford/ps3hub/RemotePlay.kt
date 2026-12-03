@@ -1,6 +1,7 @@
 package com.cruyfford.ps3hub
 
 import android.app.Activity
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -111,6 +112,7 @@ fun RemotePlayScreen(vm: HubVM) {
     var playing by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     val clip = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u != null) {
             val t = runCatching { ctx.contentResolver.openInputStream(u)!!.use { it.readBytes().decodeToString() } }.getOrDefault("")
@@ -127,13 +129,34 @@ fun RemotePlayScreen(vm: HubVM) {
             Text(L.t("PS3: ", "الجهاز: ") + vm.host.ifBlank { "—" }, color = Th.text, fontWeight = FontWeight.Bold)
         }
         Glass(Modifier.padding(18.dp).fillMaxWidth()) {
-            Text(L.t("Registration keys (from tools/ps3rp.py)", "مفاتيح التسجيل (من tools/ps3rp.py)"), color = Th.dim, fontSize = 12.sp)
+            Text(L.t("Registration keys: on the PS3 open File Manager > Tools > Remote Play, register, restart the PS3, then tap Get keys.",
+                "مفاتيح التسجيل: في الجهاز افتح File Manager ← الأدوات ← البث للجوال، سجّل، أعد تشغيل الجهاز، ثم اضغط جلب المفاتيح."), color = Th.dim, fontSize = 12.sp)
             OutlinedTextField(s.id, { s.id = it }, label = { Text(L.t("Device ID (32 hex)", "رقم الجهاز (32 hex)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(s.key, { s.key = it }, label = { Text(L.t("Key (32 hex)", "المفتاح (32 hex)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(s.mac, { s.mac = it }, label = { Text("MAC (12 hex)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(s.nick, { s.nick = it }, label = { Text(L.t("Nickname", "الاسم")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(L.t("Get keys from PS3", "جلب المفاتيح من الجهاز"), Icons.Rounded.Download, Th.accent) {
+                    val host = vm.host.trim()
+                    if (host.isBlank()) { msg = L.t("Enter the PS3 IP in Settings.", "أدخل عنوان الجهاز في الإعدادات."); return@Pill }
+                    msg = L.t("Getting keys…", "جارٍ جلب المفاتيح…")
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) {
+                            runCatching {
+                                http.newCall(okhttp3.Request.Builder().url("http://$host:8080/api/rpkeys").build()).execute().use { it.code to (it.body?.string() ?: "") }
+                            }.getOrNull()
+                        }
+                        msg = when {
+                            r == null -> L.t("The PS3 did not answer. Open File Manager on the PS3.", "الجهاز لم يرد. افتح File Manager على الجهاز.")
+                            r.first != 200 -> L.t("No keys yet: File Manager > Tools > Remote Play.", "لا توجد مفاتيح بعد: File Manager ← الأدوات ← البث للجوال.")
+                            s.import(r.second, vm) -> L.t("Keys imported", "تم استيراد المفاتيح")
+                            else -> L.t("The PS3 sent no usable keys.", "الجهاز لم يرسل مفاتيح صالحة.")
+                        }
+                    }
+                }
+            }
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill(L.t("Import ps3rp.json", "استيراد ps3rp.json"), Icons.Rounded.FileOpen, Th.accent2) { open.launch(arrayOf("*/*")) }
                 Pill(L.t("Paste", "لصق"), Icons.Rounded.ContentPaste, Th.accent2) {
                     msg = if (s.import(clip.getText()?.text ?: "", vm)) L.t("Keys imported", "تم استيراد المفاتيح") else L.t("Clipboard has no ps3rp.json", "الحافظة لا تحتوي ps3rp.json")
