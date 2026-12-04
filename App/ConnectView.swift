@@ -8,6 +8,8 @@ struct ConnectView: View {
     @State private var showImporter = false
     @State private var message = ""
     @State private var fetching = false
+    @State private var keysNote = ""
+    @State private var keysOK = false
 
     var body: some View {
         NavigationView {
@@ -31,8 +33,17 @@ struct ConnectView: View {
                         .disableAutocorrection(true)
                     TextField("Nickname", text: $settings.nickname)
                         .disableAutocorrection(true)
-                    Button(fetching ? "Getting keys…" : "Get keys from PS3 (File Manager)") { fetchKeys() }
-                        .disabled(fetching)
+                    Button(action: fetchKeys) {
+                        HStack {
+                            Text(fetching ? "Getting keys…" : "Get keys from PS3 (File Manager)")
+                            Spacer()
+                            if fetching { ProgressView() }
+                        }
+                    }
+                    .disabled(fetching)
+                    if !keysNote.isEmpty {
+                        Text(keysNote).font(.footnote).foregroundColor(keysOK ? .green : .red)
+                    }
                     Button("Import ps3rp.json file") { showImporter = true }
                     Button("Paste ps3rp.json from clipboard") { pasteKeys() }
                 }
@@ -87,11 +98,11 @@ struct ConnectView: View {
     private func fetchKeys() {
         let host = settings.trimmedHost
         guard !host.isEmpty, let url = URL(string: "http://\(host):8080/api/rpkeys") else {
-            message = "Enter the PS3 IP address first."
+            keysOK = false; keysNote = "Enter the PS3 IP address first (top of this screen)."
             return
         }
         fetching = true
-        message = ""
+        keysNote = ""
         var req = URLRequest(url: url)
         req.timeoutInterval = 6
         URLSession.shared.dataTask(with: req) { data, response, error in
@@ -100,13 +111,13 @@ struct ConnectView: View {
                 let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
                 if error != nil || code == 0 {
-                    message = "The PS3 did not answer. Open File Manager on the PS3 (phone link on)."
+                    keysOK = false; keysNote = "The PS3 did not answer at \(host):8080. Open File Manager on the PS3 (Tools > Remote Play) and keep it open."
                 } else if code != 200 {
-                    message = "No keys on the PS3 yet: File Manager > Tools > Remote Play."
+                    keysOK = false; keysNote = "No keys on the PS3 yet. In File Manager: Tools > Remote Play, press ✕ twice, restart the PS3."
                 } else if settings.importJSON(text) {
-                    message = ""
+                    keysOK = true; keysNote = "Keys imported ✓  Now open Network > Remote Play on the PS3 and tap Connect."
                 } else {
-                    message = "The PS3 sent no usable keys."
+                    keysOK = false; keysNote = "The PS3 sent no usable keys."
                 }
             }
         }.resume()

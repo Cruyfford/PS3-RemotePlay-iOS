@@ -15,7 +15,7 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: PS3 Hub
-        CFBundleShortVersionString: "0.3.3"
+        CFBundleShortVersionString: "0.3.4"
         CFBundleVersion: "2"
         UILaunchScreen: {}
         UIRequiresFullScreen: true
