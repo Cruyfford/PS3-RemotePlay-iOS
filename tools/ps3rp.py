@@ -140,8 +140,7 @@ class XReg:
             flags, koff, unk, ln, typ = struct.unpack_from(">HHHHB", b, p)
             if p + 10 + ln > len(b) or b[p + 9 + ln] != 0:
                 raise XRegError("value table: unexpected entry at 0x%X" % p)
-            if flags == 0x7A and koff not in self.keys:
-                raise XRegError("value table: entry at 0x%X points to no key" % p)
+            # flags 0x7A = deleted/free entry; live entries (usually 0) point at a key
             self.vals.append([flags, koff, unk, typ, b[p + 9:p + 9 + ln]])
             p += 10 + ln
         self.vend = p
@@ -154,7 +153,7 @@ class XReg:
 
     def find(self, name):
         for v in self.vals:
-            if v[0] == 0x7A and self.keys.get(v[1]) == name: return v
+            if v[0] != 0x7A and self.keys.get(v[1]) == name: return v
         return None
 
     def slot(self, n):

@@ -23,8 +23,11 @@ for i, n in enumerate(names):
     buf[p:p + len(e)] = e; p += len(e)
 buf[p:p + 5] = b"\xAA\xBB\xCC\xDD\xEE"
 p = 0xFFF0; buf[p:p + 2] = b"\x4D\x26"; p += 2
+# like a real console: a deleted entry (flags 0x7A, dangling key offset) before the live ones (flags 0)
+e = struct.pack(">HHHHB", 0x7A, 0xBEEF, 0, 4, 1) + bytes(4) + b"\0"
+buf[p:p + len(e)] = e; p += len(e)
 for n, (t, d) in vals.items():
-    e = struct.pack(">HHHHB", 0x7A, off[n], 0, len(d), t) + d + b"\0"
+    e = struct.pack(">HHHHB", 0, off[n], 0, len(d), t) + d + b"\0"
     buf[p:p + len(e)] = e; p += len(e)
 buf[p:p + 5] = b"\xAA\xBB\xCC\xDD\xEE"
 open(sys.argv[1], "wb").write(buf)
