@@ -138,18 +138,19 @@ class XReg:
         while b[p:p + 5] != TERM:
             if p + 10 > len(b): raise XRegError("value table: no terminator")
             flags, koff, unk, ln, typ = struct.unpack_from(">HHHHB", b, p)
-            if p + 10 + ln > len(b) or b[p + 9 + ln] != 0:
+            if p + 10 + ln > len(b):
                 raise XRegError("value table: unexpected entry at 0x%X" % p)
             # flags 0x7A = deleted/free entry; live entries (usually 0) point at a key
-            self.vals.append([flags, koff, unk, typ, b[p + 9:p + 9 + ln]])
+            # the byte after the data is usually 0 but not always: keep it as found
+            self.vals.append([flags, koff, unk, typ, b[p + 9:p + 9 + ln], b[p + 9 + ln:p + 10 + ln]])
             p += 10 + ln
         self.vend = p
         if self._table() != b[self.vstart:self.vend]:
             raise XRegError("round-trip check failed")
 
     def _table(self):
-        return b"".join(struct.pack(">HHHHB", f, k, u, len(d), t) + d + b"\0"
-                        for f, k, u, t, d in self.vals)
+        return b"".join(struct.pack(">HHHHB", f, k, u, len(d), t) + d + e
+                        for f, k, u, t, d, e in self.vals)
 
     def find(self, name):
         for v in self.vals:
