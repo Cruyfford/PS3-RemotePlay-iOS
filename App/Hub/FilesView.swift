@@ -19,6 +19,7 @@ final class FilesModel: ObservableObject {
     private var key = ""
     private var probedHost = ""
     private var poll: Task<Void, Never>?
+    private var loadSeq = 0
 
     /// detects the File Manager phone link once per host
     func connect(_ store: HubStore) async {
@@ -63,17 +64,22 @@ final class FilesModel: ObservableObject {
 
     func load(_ store: HubStore, _ p: String? = nil) async {
         let target = p ?? path
+        loadSeq += 1
+        let seq = loadSeq                  // only the newest tap updates the screen
         busy = true; error = nil
-        defer { busy = false }
+        defer { if seq == loadSeq { busy = false } }
         await connect(store)
         do {
-            entries = try await list(store, target)
-            path = target
+            let e = try await list(store, target)
+            if seq == loadSeq { entries = e; path = target }
         } catch {
+            guard seq == loadSeq else { return }
             reset()
             // one retry with a fresh connection
-            do { entries = try await list(store, target); path = target }
-            catch { self.error = error.localizedDescription }
+            do {
+                let e = try await list(store, target)
+                if seq == loadSeq { entries = e; path = target }
+            } catch { if seq == loadSeq { self.error = error.localizedDescription } }
         }
     }
 

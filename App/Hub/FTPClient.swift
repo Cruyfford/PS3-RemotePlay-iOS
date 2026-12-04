@@ -27,6 +27,23 @@ final class FTPClient {
     private var ctrl: NWConnection?
     private var buffer = Data()
     private let queue = DispatchQueue(label: "ftp")
+    // one FTP command sequence at a time: webMAN's server reads one line per packet, so two
+    // overlapping operations on the control connection turn into "500 Syntax error"
+    private let lock = NSLock()
+    private var tail: Task<Void, Never>?
+
+    private func serial<T>(_ op: @escaping () async throws -> T) async throws -> T {
+        lock.lock()
+        let prev = tail
+        let t = Task { () async throws -> T in
+            _ = await prev?.value
+            return try await op()
+        }
+        tail = Task { _ = try? await t.value }
+        lock.unlock()
+        do { return try await t.value }
+        catch { close(); throw error }        // a failed sequence may leave replies unread: start clean
+    }
 
     init(host: String, port: Int) {
         self.host = host
@@ -149,13 +166,15 @@ final class FTPClient {
     // MARK: operations
 
     func list(_ path: String) async throws -> [Entry] {
-        try await connect()
-        try await cmd("CWD \(path)", expect: 200...299)
-        let data = try await pasv()
-        try await cmd("LIST", expect: 100...199)
-        let raw = try await readAll(data)
-        _ = try? await reply()                                // 226
-        return Self.parseList(String(decoding: raw, as: UTF8.self))
+        try await serial { [self] in
+            try await connect()
+            try await cmd("CWD \(path)", expect: 200...299)
+            let data = try await pasv()
+            try await cmd("LIST", expect: 100...199)
+            let raw = try await readAll(data)
+            _ = try? await reply()                                // 226
+            return Self.parseList(String(decoding: raw, as: UTF8.self))
+        }
     }
 
     static func parseList(_ text: String) -> [Entry] {
@@ -172,49 +191,59 @@ final class FTPClient {
     }
 
     func download(_ remote: String, to local: URL, progress: @escaping (Int64) -> Void) async throws {
-        try await connect()
-        FileManager.default.createFile(atPath: local.path, contents: nil)
-        let fh = try FileHandle(forWritingTo: local)
-        defer { try? fh.close() }
-        let data = try await pasv()
-        try await cmd("RETR \(remote)", expect: 100...199)
-        _ = try await readAll(data, progress: progress) { chunk in fh.write(chunk) }
-        _ = try? await reply()
+        try await serial { [self] in
+            try await connect()
+            FileManager.default.createFile(atPath: local.path, contents: nil)
+            let fh = try FileHandle(forWritingTo: local)
+            defer { try? fh.close() }
+            let data = try await pasv()
+            try await cmd("RETR \(remote)", expect: 100...199)
+            _ = try await readAll(data, progress: progress) { chunk in fh.write(chunk) }
+            _ = try? await reply()
+        }
     }
 
     func upload(_ local: URL, to remote: String, progress: @escaping (Int64) -> Void) async throws {
-        try await connect()
-        let fh = try FileHandle(forReadingFrom: local)
-        defer { try? fh.close() }
-        let data = try await pasv()
-        try await cmd("STOR \(remote)", expect: 100...199)
-        var sent: Int64 = 0
-        while true {
-            let chunk = fh.readData(ofLength: 256 * 1024)
-            if chunk.isEmpty { break }
-            try await send(data, chunk)
-            sent += Int64(chunk.count)
-            progress(sent)
+        try await serial { [self] in
+            try await connect()
+            let fh = try FileHandle(forReadingFrom: local)
+            defer { try? fh.close() }
+            let data = try await pasv()
+            try await cmd("STOR \(remote)", expect: 100...199)
+            var sent: Int64 = 0
+            while true {
+                let chunk = fh.readData(ofLength: 256 * 1024)
+                if chunk.isEmpty { break }
+                try await send(data, chunk)
+                sent += Int64(chunk.count)
+                progress(sent)
+            }
+            data.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            data.cancel()
+            _ = try? await reply()
         }
-        data.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        data.cancel()
-        _ = try? await reply()
     }
 
     func delete(_ path: String, isDir: Bool) async throws {
-        try await connect()
-        try await cmd(isDir ? "RMD \(path)" : "DELE \(path)", expect: 200...299)
+        try await serial { [self] in
+            try await connect()
+            try await cmd(isDir ? "RMD \(path)" : "DELE \(path)", expect: 200...299)
+        }
     }
 
     func mkdir(_ path: String) async throws {
-        try await connect()
-        try await cmd("MKD \(path)", expect: 200...299)
+        try await serial { [self] in
+            try await connect()
+            try await cmd("MKD \(path)", expect: 200...299)
+        }
     }
 
     func rename(_ from: String, _ to: String) async throws {
-        try await connect()
-        try await cmd("RNFR \(from)", expect: 300...399)
-        try await cmd("RNTO \(to)", expect: 200...299)
+        try await serial { [self] in
+            try await connect()
+            try await cmd("RNFR \(from)", expect: 300...399)
+            try await cmd("RNTO \(to)", expect: 200...299)
+        }
     }
 }
