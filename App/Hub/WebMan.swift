@@ -133,4 +133,64 @@ extension CharacterSet {
         s.remove(charactersIn: "#")
         return s
     }()
+
+    // MARK: files over HTTP (fallback when FTP is off or stuck)
+
+    /// Parses webMAN's file browser page: rows look like
+    /// <tr><td><a class="d" href="/dev_hdd0/game">game</a><td> <a ..>&lt;dir></a> &nbsp; <td>04-Dec-2026 16:33
+    func listDir(_ path: String) async throws -> [FTPClient.Entry] {
+        var p = path.isEmpty ? "/" : path
+        if p != "/" && p.hasSuffix("/") { p.removeLast() }
+        let html = try await text(p, timeout: 15)
+        guard html.contains("<tr") else { throw URLError(.cannotParseResponse) }
+        var out: [FTPClient.Entry] = []
+        let row = try NSRegularExpression(pattern: "<tr><td><a class=\"[^\"]*\"[^>]*>(.*?)</a>\\s*<td>(.*?)<td>", options: [.caseInsensitive])
+        let ns = html as NSString
+        for m in row.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            let name = Self.unhtml(Self.stripTags(ns.substring(with: m.range(at: 1))))
+            if name.isEmpty || name == "." || name == ".." { continue }
+            let sizeCol = Self.unhtml(Self.stripTags(ns.substring(with: m.range(at: 2)))).trimmingCharacters(in: .whitespacesAndNewlines)
+            let isDir = sizeCol.contains("<dir>") || p == "/"
+            out.append(FTPClient.Entry(name: name, isDir: isDir, size: isDir ? 0 : Self.parseSize(sizeCol)))
+        }
+        return out.sorted { $0.isDir != $1.isDir ? $0.isDir : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Streams a file from webMAN's web server to the phone.
+    func download(_ remote: String, to local: URL, progress: @escaping (Int64) -> Void) async throws {
+        guard let u = url(remote) else { throw URLError(.badURL) }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 60
+        let (bytes, resp) = try await session.bytes(for: req)
+        if let h = resp as? HTTPURLResponse, h.statusCode >= 400 { throw URLError(.badServerResponse) }
+        FileManager.default.createFile(atPath: local.path, contents: nil)
+        let fh = try FileHandle(forWritingTo: local)
+        defer { try? fh.close() }
+        var buf = Data(); buf.reserveCapacity(256 * 1024)
+        var total: Int64 = 0
+        for try await b in bytes {
+            buf.append(b)
+            if buf.count >= 256 * 1024 { fh.write(buf); total += Int64(buf.count); buf.removeAll(keepingCapacity: true); progress(total) }
+        }
+        if !buf.isEmpty { fh.write(buf); total += Int64(buf.count); progress(total) }
+    }
+
+    static func stripTags(_ s: String) -> String {
+        s.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    }
+    static func unhtml(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: "&nbsp;", with: " ")
+        for (a, b) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] { t = t.replacingOccurrences(of: a, with: b) }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+    /// "123 B" / "45 KB" / "678 MB" / "2 GB" -> bytes (approximate: webMAN rounds)
+    static func parseSize(_ s: String) -> Int64 {
+        let parts = s.split(separator: " ")
+        guard let n = parts.first.flatMap({ Int64($0) }) else { return 0 }
+        let u = parts.count > 1 ? parts[1].uppercased() : ""
+        if u.hasPrefix("K") { return n << 10 }
+        if u.hasPrefix("M") { return n << 20 }
+        if u.hasPrefix("G") { return n << 30 }
+        return n
+    }
 }

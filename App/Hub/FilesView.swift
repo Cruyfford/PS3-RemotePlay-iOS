@@ -20,6 +20,8 @@ final class FilesModel: ObservableObject {
     private var probedHost = ""
     private var poll: Task<Void, Never>?
     private var loadSeq = 0
+    /// FTP couldn't be reached: browsing through webMAN's web server (read-only)
+    @Published var viaHTTP = false
 
     /// detects the File Manager phone link once per host
     func connect(_ store: HubStore) async {
@@ -42,13 +44,16 @@ final class FilesModel: ObservableObject {
 
     func list(_ store: HubStore, _ p: String) async throws -> [FTPClient.Entry] {
         if let fm = fm { return try await fm.list(p) }
+        if viaHTTP { return try await store.client.listDir(p) }
         return try await client(store).list(p)
     }
     func mkdir(_ store: HubStore, _ p: String) async throws { if let fm = fm { try await fm.mkdir(p) } else { try await client(store).mkdir(p) } }
     func rename(_ store: HubStore, _ a: String, _ b: String) async throws { if let fm = fm { try await fm.rename(a, b) } else { try await client(store).rename(a, b) } }
     func delete(_ store: HubStore, _ p: String, isDir: Bool) async throws { if let fm = fm { try await fm.delete(p) } else { try await client(store).delete(p, isDir: isDir) } }
     func download(_ store: HubStore, _ r: String, to l: URL, progress: @escaping (Int64) -> Void) async throws {
-        if let fm = fm { try await fm.download(r, to: l, progress: progress) } else { try await client(store).download(r, to: l, progress: progress) }
+        if let fm = fm { try await fm.download(r, to: l, progress: progress) }
+        else if viaHTTP { try await store.client.download(r, to: l, progress: progress) }
+        else { try await client(store).download(r, to: l, progress: progress) }
     }
     func upload(_ store: HubStore, _ l: URL, to r: String, progress: @escaping (Int64) -> Void) async throws {
         if let fm = fm { try await fm.upload(l, to: r, progress: progress) } else { try await client(store).upload(l, to: r, progress: progress) }
@@ -60,7 +65,7 @@ final class FilesModel: ObservableObject {
         return ftp!
     }
 
-    func reset() { ftp?.close(); ftp = nil }
+    func reset() { ftp?.close(); ftp = nil; viaHTTP = false }
 
     func load(_ store: HubStore, _ p: String? = nil) async {
         let target = p ?? path
@@ -79,7 +84,14 @@ final class FilesModel: ObservableObject {
             do {
                 let e = try await list(store, target)
                 if seq == loadSeq { entries = e; path = target }
-            } catch { if seq == loadSeq { self.error = error.localizedDescription } }
+            } catch {
+                // FTP is off or stuck: webMAN's web server can still list folders and send files
+                guard seq == loadSeq, fm == nil, !viaHTTP else { if seq == loadSeq { self.error = error.localizedDescription }; return }
+                do {
+                    let e = try await store.client.listDir(target)
+                    if seq == loadSeq { viaHTTP = true; entries = e; path = target }
+                } catch { if seq == loadSeq { self.error = error.localizedDescription } }
+            }
         }
     }
 
@@ -135,6 +147,15 @@ struct FilesView: View {
                     Image(systemName: "link.circle.fill").foregroundColor(Theme.accent2)
                     Text(L.t("Connected to File Manager — all drives (NTFS / exFAT too)", "متصل بـ File Manager — كل الأقراص (NTFS و exFAT أيضاً)"))
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundColor(Theme.dim).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+            }
+            if model.viaHTTP && model.fm == nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "globe").foregroundColor(Theme.warm)
+                    Text(L.t("FTP is off — browsing via webMAN web (view & download only)", "الـ FTP متوقف — التصفح عبر صفحات webMAN (عرض وتحميل فقط)"))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundColor(Theme.dim).lineLimit(2)
                     Spacer()
                 }
                 .padding(.horizontal, 18)
