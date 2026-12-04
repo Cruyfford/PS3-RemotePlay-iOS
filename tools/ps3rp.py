@@ -225,7 +225,7 @@ def cmd_register(a):
     if not all(s.values()): sys.exit("psp%02d entries are missing in this registry." % n)
     want = {"macAddress": 6, "id": 16, "key": 16}
     for k, ln in want.items():
-        if len(s[k][4]) != ln:
+        if len(s[k][4]) not in (0, ln):          # empty slots on consoles have 0-byte fields
             sys.exit("psp%02d/%s has length %d, expected %d. Stopping without changes; send me the "
                      "output of the 'keys' command." % (n, k, len(s[k][4]), ln))
     mac = bytearray(secrets.token_bytes(6)); mac[0] = (mac[0] & 0xFC) | 0x02

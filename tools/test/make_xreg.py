@@ -6,11 +6,12 @@ vals = {"/setting/parental/passwordNumber": (2, b"0000\0")}
 for n in range(1, 9):
     b = "/setting/premo/psp%02d" % n
     names += [b, b + "/nickname", b + "/macAddress", b + "/id", b + "/keyType", b + "/key"]
-    vals[b + "/nickname"] = (2, b"\0")
-    vals[b + "/macAddress"] = (2, bytes(6))
-    vals[b + "/id"] = (2, bytes(16))
+    # unused slots on a real console: empty string fields, 4-byte keyType
+    vals[b + "/nickname"] = (2, b"")
+    vals[b + "/macAddress"] = (2, b"")
+    vals[b + "/id"] = (2, b"")
     vals[b + "/keyType"] = (1, bytes(4))
-    vals[b + "/key"] = (2, bytes(16))
+    vals[b + "/key"] = (2, b"")
 names += ["/setting/premo/remoteBoot", "/setting/net", "/setting/net/eapMd5/password"]
 vals["/setting/premo/remoteBoot"] = (1, struct.pack(">I", 1))
 vals["/setting/net/eapMd5/password"] = (2, b"secret\0")
