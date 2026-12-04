@@ -133,7 +133,9 @@ extension CharacterSet {
         s.remove(charactersIn: "#")
         return s
     }()
+}
 
+extension WebMan {
     // MARK: files over HTTP (fallback when FTP is off or stuck)
 
     /// Parses webMAN's file browser page: rows look like
